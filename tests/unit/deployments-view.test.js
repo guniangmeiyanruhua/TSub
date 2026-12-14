@@ -18,6 +18,7 @@ vi.mock('../../src/lib/deployments.js', () => ({
 }));
 
 import DeploymentsView from '../../src/views/DeploymentsView.vue';
+import { RUNTIME_VERSION } from '../../src/constants/deployment-options.js';
 import { checkDeploymentEdgePermissions, createDeployment, createDeploymentCommand, createRemoteDeploymentCommand, deleteDeployment, getDeploymentTemplate, listDeploymentChainSources, listDeploymentOperations, listDeployments, previewDeploymentChainSource, probeDeploymentEdge, restoreDeploymentSource, saveDeploymentDefaults } from '../../src/lib/deployments.js';
 import { useDataStore } from '../../src/stores/useDataStore.js';
 import { createI18n } from '../../src/i18n/index.js';
@@ -58,12 +59,66 @@ describe('TSub Proxy simplified deployment generator', { timeout: 15_000 }, () =
     expect(sessionStorage.getItem('tsub.deployments.activeTab')).toBe('deployments');
   });
 
+  it('reveals manual IP fields only in manual mode and keeps the server address independent', async () => {
+    wrapper = mountView();
+    await flushPromises();
+    expect(wrapper.find('#deployment-manual-ipv4').exists()).toBe(false);
+    await wrapper.get('#deployment-hostname').setValue('manage.example.com');
+    expect(wrapper.get('#deployment-address-mode').element.disabled).toBe(false);
+    await wrapper.get('#deployment-address-mode').setValue('manual');
+    await wrapper.get('#deployment-manual-ipv4').setValue('203.0.113.10');
+    await wrapper.get('#deployment-manual-ipv6').setValue('[2001:db8::10]');
+    await wrapper.get('#deployment-address-mode').setValue('ipv4');
+    expect(wrapper.find('#deployment-manual-ipv4').exists()).toBe(false);
+    await wrapper.get('#deployment-address-mode').setValue('manual');
+    expect(wrapper.get('#deployment-manual-ipv4').element.value).toBe('203.0.113.10');
+    expect(wrapper.get('#deployment-manual-ipv6').element.value).toBe('[2001:db8::10]');
+    expect(wrapper.get('#deployment-hostname').element.value).toBe('manage.example.com');
+    expect(wrapper.get('#deployment-auto-ipv4').element.checked).toBe(false);
+    await wrapper.get('#deployment-auto-ipv4').setValue(true);
+    expect(wrapper.get('#deployment-manual-ipv4').element.disabled).toBe(true);
+    expect(wrapper.get('#deployment-manual-ipv6').element.disabled).toBe(false);
+    await wrapper.get('#deployment-auto-ipv4').setValue(false);
+    expect(wrapper.get('#deployment-manual-ipv4').element.disabled).toBe(false);
+    expect(wrapper.get('#deployment-manual-ipv4').element.value).toBe('203.0.113.10');
+  });
+
   it('falls back to generator for an invalid persisted deployment tab', async () => {
     sessionStorage.setItem('tsub.deployments.activeTab', 'invalid');
     wrapper = mountView();
     await flushPromises();
     expect(wrapper.get('[data-testid="deployment-tabs"] button:first-child').classes()).toContain('border-primary-200');
     expect(sessionStorage.getItem('tsub.deployments.activeTab')).toBe('generator');
+  });
+
+  it.each([
+    [{ hostname: '198.51.100.9', addressMode: 'auto' }, 'manual', '198.51.100.9', '', false],
+    [{ hostname: 'legacy.example.com', addressMode: 'auto' }, 'auto', '', '', true],
+    [{ addressVersion: 2, hostname: 'manage.example.com', addressMode: 'manual', manualAddresses: { ipv6: '2001:db8::9' } }, 'manual', '', '2001:db8::9', false]
+  ])('restores address semantics when editing %j', async (subscription, mode, ipv4, ipv6, legacy) => {
+    const deployment = { id: 'address-edit', name: 'Address Edit', schemaVersion: 2, configRevision: 1, status: 'succeeded', agent: { online: true }, configSummary: { protocols: [] } };
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ json: vi.fn().mockResolvedValue({ success: true, data: { mode: 'full', features: { remoteCommands: true } } }) });
+    listDeployments.mockResolvedValue({ success: true, data: [deployment] });
+    getDeploymentTemplate.mockResolvedValue({ success: true, data: { deployment, configRevision: 1, config: {
+      subscription: { ...subscription, server: { enabled: false } },
+      inbounds: [{ id: 'main', protocol: 'vless', port: 443, transport: 'tcp', credentials: {}, tls: { mode: 'reality', serverName: 'www.cloudflare.com' } }]
+    } } });
+    wrapper = mountView(); await flushPromises();
+    await wrapper.findAll('button').find(button => button.text() === '部署记录').trigger('click'); await flushPromises();
+    await wrapper.get('[data-testid="deployment-remote-trigger"]').trigger('click');
+    await wrapper.get('[data-testid="remote-update-config"]').trigger('click'); await flushPromises();
+    Array.from(document.body.querySelectorAll('button')).find(button => button.textContent === '载入配置').click(); await flushPromises();
+    expect(wrapper.get('#deployment-address-mode').element.value).toBe(mode);
+    expect(wrapper.get('#deployment-hostname').element.value).toBe(subscription.hostname);
+    if (mode === 'manual') {
+      expect(wrapper.get('#deployment-manual-ipv4').element.value).toBe(ipv4);
+      expect(wrapper.get('#deployment-manual-ipv6').element.value).toBe(ipv6);
+    }
+    if (legacy) {
+      expect(wrapper.find('p.text-amber-600').exists()).toBe(true);
+      await wrapper.get('#deployment-address-mode').setValue('ipv4');
+      expect(wrapper.find('p.text-amber-600').exists()).toBe(false);
+    }
   });
 
   it('shows common global and inbound fields initially while keeping advanced overrides collapsed', async () => {
@@ -1568,6 +1623,20 @@ describe('TSub Proxy simplified deployment generator', { timeout: 15_000 }, () =
     await wrapper.findAll('button').find(button => button.text() === '诊断').trigger('click');
     await flushPromises();
     expect(document.querySelector('[data-testid="deployment-operation-command-dialog"]')).toBeNull();
+  });
+
+  it.each([['1.0.9', true], [RUNTIME_VERSION, false], ['99.0.0', false], ['', false], ['unknown', false]])('shows a Runtime update badge only for older known versions: %s', async (runtimeVersion, visible) => {
+    listDeployments.mockResolvedValue({ success: true, data: [{ id: 'runtime-badge', name: 'Runtime badge', schemaVersion: 2, status: 'succeeded', agent: { heartbeat: { runtimeVersion } }, configSummary: { runtime: { core: 'sing-box' }, protocols: [] } }] });
+    wrapper = mountView();
+    await flushPromises();
+    await wrapper.findAll('button').find(button => button.text() === '部署记录').trigger('click');
+    await flushPromises();
+    const badge = wrapper.find('[data-testid="deployment-runtime-update"]');
+    expect(badge.exists()).toBe(visible);
+    if (visible) {
+      expect(badge.text()).toBe('有新版本');
+      expect(badge.attributes('title')).toContain(RUNTIME_VERSION);
+    }
   });
 
   it('loads configuration from the remote menu and saves it directly to the online agent', async () => {

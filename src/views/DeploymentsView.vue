@@ -1,4 +1,5 @@
 <script setup>
+import { normalizeManualAddresses } from '../../shared/deployment-addresses.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { storeToRefs } from 'pinia';
 import { useDataStore } from '../stores/useDataStore.js';
@@ -25,6 +26,16 @@ import DeploymentSelectShell from '../components/deployments/DeploymentSelectShe
 const dataStore = useDataStore();
 const toast = useToastStore();
 const { locale, t } = useI18n();
+function hasRuntimeUpdate(deployment) {
+  const installed = String(deployment.agent?.heartbeat?.runtimeVersion || '').trim().match(/^v?(\d+)\.(\d+)\.(\d+)(?:\+[^\s]+)?$/);
+  const available = RUNTIME_VERSION.match(/^v?(\d+)\.(\d+)\.(\d+)$/);
+  if (!installed || !available) return false;
+  for (let index = 1; index <= 3; index += 1) {
+    const difference = Number(available[index]) - Number(installed[index]);
+    if (difference !== 0) return difference > 0;
+  }
+  return false;
+}
 const { profiles } = storeToRefs(dataStore);
 const tabs = computed(() => [
   { id: 'generator', label: t('deployments.tabs.generator') },
@@ -180,7 +191,7 @@ const newInbound = () => ({
 });
 
 const global = reactive(blankGlobal());
-const form = reactive({ name: '', hostname: '', controlCommand: 'tsub', inbounds: [newInbound()] });
+const form = reactive({ name: '', hostname: '', addressVersion: 2, manualIpv4: '', manualIpv6: '', autoIpv4: false, autoIpv6: false, controlCommand: 'tsub', inbounds: [newInbound()] });
 
 const selectedDeployment = computed(() => deployments.value.find(item => item.id === selectedDeploymentId.value));
 const targetDeployment = computed(() => deployments.value.find(item => item.id === targetDeploymentId.value));
@@ -1099,7 +1110,22 @@ function hydrateDeploymentTemplate(payload, mode, options = {}) {
   }
   replaceReactive(global, next);
   form.name = mode === 'install' ? '' : (deployment.name || '');
-  form.hostname = config.subscription?.hostname || '';
+  form.hostname = mode === 'install' ? '' : (config.subscription?.hostname || '');
+  form.addressVersion = 2;
+  form.manualIpv4 = mode === 'install' ? '' : (config.subscription?.manualAddresses?.ipv4 || '');
+  form.manualIpv6 = mode === 'install' ? '' : (config.subscription?.manualAddresses?.ipv6 || '');
+  form.autoIpv4 = mode !== 'install' && config.subscription?.autoAddresses?.ipv4 === true;
+  form.autoIpv6 = mode !== 'install' && config.subscription?.autoAddresses?.ipv6 === true;
+  if (mode === 'install') global.deployment.addressMode = 'auto';
+  else if (config.subscription?.addressVersion !== 2 && form.hostname && !Object.values(config.subscription?.resolvedAddresses || {}).some(Boolean)) {
+    try {
+      const host = form.hostname.replace(/^\[|\]$/g, '');
+      const addresses = normalizeManualAddresses(host.includes(':') ? { ipv6: host } : { ipv4: host });
+      form.manualIpv4 = addresses.ipv4;
+      form.manualIpv6 = addresses.ipv6;
+      global.deployment.addressMode = 'manual';
+    } catch { form.addressVersion = 1; }
+  }
   form.controlCommand = config.runtime?.controlCommand || deployment.capabilities?.controlCommand || 'tsub';
   const hydratedInbounds = (config.inbounds || []).map((item, index) => ({
     ...newInbound(),
@@ -1202,6 +1228,7 @@ function applyReuseTemplate() {
   if (!payload || !source) return;
   const previousGlobal = clone(global);
   const previousHostname = form.hostname;
+  const previousAddresses = { addressVersion: form.addressVersion, manualIpv4: form.manualIpv4, manualIpv6: form.manualIpv6, autoIpv4: form.autoIpv4, autoIpv6: form.autoIpv6 };
   const previousControlCommand = form.controlCommand;
   const previousInbounds = clone(form.inbounds);
   const sourceInbounds = Array.isArray(payload.config?.inbounds) ? payload.config.inbounds : [];
@@ -1241,6 +1268,7 @@ function applyReuseTemplate() {
   if (!reuseOptions.subscription) {
     Object.assign(global.subscriptionServer, clone(previousGlobal.subscriptionServer || {}));
     form.hostname = previousHostname;
+    Object.assign(form, previousAddresses);
   }
   form.controlCommand = previousControlCommand;
   reuseSourceId.value = source.id;
@@ -1441,7 +1469,11 @@ function buildConfig(currentGlobal = serializeGlobal()) {
     schemaVersion: 2, defaults: clone(currentGlobal), inbounds: form.inbounds.map(sparseInbound),
     runtime: { ...currentGlobal.runtime, controlCommand: form.controlCommand.trim().toLowerCase() }, edge: clone(currentGlobal.edge), warp: clone(currentGlobal.warp),
     subscription: {
+      addressVersion: form.addressVersion,
+      addressMode: currentGlobal.deployment.addressMode,
       hostname: form.hostname.trim(),
+      manualAddresses: currentGlobal.deployment.addressMode === 'manual' ? normalizeManualAddresses({ ipv4: form.manualIpv4, ipv6: form.manualIpv6 }) : { ipv4: '', ipv6: '' },
+      autoAddresses: { ipv4: form.autoIpv4, ipv6: form.autoIpv6 },
       server: {
         enabled: subscriptionServer.enabled, port: subscriptionServer.port, token: global.subscriptionServer.token.trim(),
         pushEnabled: subscriptionServer.pushEnabled,
@@ -1454,6 +1486,13 @@ function buildConfig(currentGlobal = serializeGlobal()) {
 }
 
 function validateForm() {
+  try {
+    if (global.deployment.addressMode === 'manual') {
+      const addresses = normalizeManualAddresses({ ipv4: form.manualIpv4, ipv6: form.manualIpv6 });
+      if (!addresses.ipv4 && !addresses.ipv6 && !form.autoIpv4 && !form.autoIpv6) return t('deployments.addressSync.manual_address_required');
+    }
+  }
+  catch (error) { return t(`deployments.addressSync.${error.message}`); }
   if (!form.name.trim()) return t('deployments.errors.nameRequired');
   if (!/^[a-z][a-z0-9_-]{0,31}$/.test(form.controlCommand.trim())) return t('deployments.errors.controlCommandInvalid');
   if (global.credentials.sharedUuidEnabled && global.credentials.uuid && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(global.credentials.uuid)) return t('deployments.errors.sharedUuidInvalid');
@@ -1940,8 +1979,22 @@ onBeforeUnmount(() => {
             </div>
             <div class="text-sm font-medium sm:col-span-2">
               <DeploymentHelpLabel for-id="deployment-address-mode" :label="t('deployments.fields.addressMode')" :help="t('deployments.help.addressMode')" :open="deploymentInfoPopoverKey === generatorHelpKey('address-mode')" test-id="deployment-address-mode-help" @update:open="value => setDeploymentInfoPopover(generatorHelpKey('address-mode'), value)" />
-              <DeploymentSelectShell><select id="deployment-address-mode" v-model="global.deployment.addressMode" data-testid="deployment-address-mode" :disabled="Boolean(form.hostname.trim())" class="w-full border bg-transparent px-3 py-2.5 disabled:cursor-not-allowed disabled:opacity-50"><option value="auto">{{ t('deployments.options.addressAuto') }}</option><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option><option value="dual">IPv4 + IPv6</option></select></DeploymentSelectShell>
-              <span v-if="form.hostname.trim()" class="mt-1 block text-xs text-gray-500">{{ t('deployments.placeholders.manualAddressPriority') }}</span>
+              <DeploymentSelectShell><select id="deployment-address-mode" v-model="global.deployment.addressMode" data-testid="deployment-address-mode" class="w-full border bg-transparent px-3 py-2.5" @change="form.addressVersion = 2"><option value="auto">{{ t('deployments.options.addressAuto') }}</option><option value="ipv4">IPv4</option><option value="ipv6">IPv6</option><option value="dual">IPv4 + IPv6</option><option value="manual">{{ t('deployments.addressSync.manualTitle') }}</option></select></DeploymentSelectShell>
+              <p v-if="form.addressVersion === 1" class="mt-1 text-xs text-amber-600">{{ t('deployments.addressSync.legacyHint') }}</p>
+              <fieldset v-if="global.deployment.addressMode === 'manual'" class="mt-3 space-y-2">
+                <legend class="text-sm font-medium">{{ t('deployments.addressSync.manualTitle') }}</legend>
+                <label for="deployment-manual-ipv4" class="block text-sm">IPv4</label>
+                <div class="flex items-center gap-3">
+                  <input id="deployment-manual-ipv4" v-model="form.manualIpv4" :disabled="form.autoIpv4" class="keep-square min-w-0 flex-1 border bg-transparent px-3 py-2.5 disabled:opacity-50" placeholder="203.0.113.10" />
+                  <label class="flex shrink-0 items-center gap-1 text-xs"><input id="deployment-auto-ipv4" v-model="form.autoIpv4" type="checkbox" />{{ t('deployments.addressSync.autoFetch') }}</label>
+                </div>
+                <label for="deployment-manual-ipv6" class="block text-sm">IPv6</label>
+                <div class="flex items-center gap-3">
+                  <input id="deployment-manual-ipv6" v-model="form.manualIpv6" :disabled="form.autoIpv6" class="keep-square min-w-0 flex-1 border bg-transparent px-3 py-2.5 disabled:opacity-50" placeholder="2001:db8::10" />
+                  <label class="flex shrink-0 items-center gap-1 text-xs"><input id="deployment-auto-ipv6" v-model="form.autoIpv6" type="checkbox" />{{ t('deployments.addressSync.autoFetch') }}</label>
+                </div>
+                <p class="text-xs text-gray-500">{{ t('deployments.addressSync.manualHint') }}</p>
+              </fieldset>
             </div>
           </div>
 
@@ -2274,6 +2327,7 @@ onBeforeUnmount(() => {
                 <span aria-hidden="true"> · </span><span data-testid="deployment-system-version">{{ compactSystemVersion(deployment) }}</span>
                 <span aria-hidden="true"> · </span><span data-testid="deployment-runtime-version">{{ t('deployments.record.runtimeCompact', { version: deployment.agent?.heartbeat?.runtimeVersion || t('common.unknown') }) }}</span>
               </p>
+              <span v-if="hasRuntimeUpdate(deployment)" data-testid="deployment-runtime-update" class="ml-1.5 inline-flex shrink-0 items-center rounded border border-red-500 px-1.5 text-xs leading-5 text-red-600 dark:border-red-400 dark:text-red-400" :title="t('deployments.record.runtimeUpdateHint', { version: RUNTIME_VERSION })">{{ t('deployments.record.runtimeUpdateAvailable') }}</span>
               <DeploymentInfoPopover
                 :open="deploymentInfoPopoverKey === deploymentInfoKey(deployment, 'system')"
                 :label="t('deployments.record.systemDetails')"
@@ -2317,11 +2371,11 @@ onBeforeUnmount(() => {
               <summary data-testid="deployment-remote-trigger" class="deploy-btn-neutral deploy-remote-trigger inline-flex min-h-9 list-none items-center border px-3 text-xs" :aria-disabled="!capabilities.features.remoteCommands" :aria-expanded="remoteMenuId === deployment.id" :title="!capabilities.features.remoteCommands ? t('deployments.remote.requiresD1') : deployment.agent?.online ? t('deployments.remote.online') : t('deployments.remote.offline')" @click="toggleRemoteMenu(deployment, $event)" @keydown.enter="toggleRemoteMenu(deployment, $event)" @keydown.space="toggleRemoteMenu(deployment, $event)">{{ t('deployments.remote.title') }}</summary>
               <div v-if="capabilities.features.remoteCommands" data-testid="deployment-remote-menu" class="absolute z-[60] mt-1 grid min-w-40 gap-1 rounded-lg border border-gray-200 bg-white p-2 shadow-xl dark:border-white/10 dark:bg-gray-900" :class="remoteMenuAlignment === 'left' ? 'left-0 right-auto' : 'left-auto right-0'">
                 <button type="button" data-testid="remote-update-config" class="deploy-btn-neutral min-h-9 border px-3 text-left text-xs" :disabled="!deployment.agent?.online || loading" @click="requestRemoteUpdateConfig(deployment)">{{ t('deployments.actions.plan') }}</button>
-                <button v-for="([action,label]) in visibleDeploymentActions" :key="`remote-${action}`" type="button" class="deploy-btn-neutral min-h-9 border px-3 text-left text-xs" :disabled="!deployment.agent?.online || loading" @click="generateRemoteCommand(deployment, action)">{{ t(label) }}</button>
+                <button v-for="([action,label]) in visibleDeploymentActions" :key="`remote-${action}`" type="button" class="deploy-btn-neutral min-h-9 border px-3 text-left text-xs" :disabled="!deployment.agent?.online || loading" @click="generateRemoteCommand(deployment, action)">{{ t(label) }}<span v-if="action === 'update-runtime' && hasRuntimeUpdate(deployment)" data-testid="remote-runtime-update-dot" role="img" :aria-label="t('deployments.record.runtimeUpdateAvailable')" :title="t('deployments.record.runtimeUpdateHint', { version: RUNTIME_VERSION })" class="ml-1.5 inline-block h-2 w-2 rounded-full bg-red-500 align-middle"></span></button>
               </div>
             </details>
             <template v-for="([action,label]) in (deployment.demo ? [] : visibleDeploymentActions.filter(([item]) => item !== 'uninstall'))" :key="action">
-              <button type="button" class="min-h-9 border px-3 text-xs deploy-btn-neutral" :disabled="deployment.migrationRequired" @click="generateActionCommand(deployment, action)">{{ t(label) }}</button>
+              <button type="button" class="min-h-9 border px-3 text-xs deploy-btn-neutral" :disabled="deployment.migrationRequired" @click="generateActionCommand(deployment, action)">{{ t(label) }}<span v-if="action === 'update-runtime' && hasRuntimeUpdate(deployment)" data-testid="list-runtime-update-dot" role="img" :aria-label="t('deployments.record.runtimeUpdateAvailable')" :title="t('deployments.record.runtimeUpdateHint', { version: RUNTIME_VERSION })" class="ml-1.5 inline-block h-2 w-2 rounded-full bg-red-500 align-middle"></span></button>
             </template>
             <button data-testid="deployment-operation-history" type="button" class="deploy-btn-neutral min-h-9 border px-3 text-xs" :disabled="loading" @click="openOperationsModal(deployment)">{{ t('deployments.operationHistory.open') }}</button>
             <button v-if="!deployment.demo && visibleDeploymentActions.find(([action]) => action === 'uninstall')" type="button" class="deploy-btn-danger min-h-9 border border-red-200 px-3 text-xs text-red-600" :disabled="deployment.migrationRequired" @click="generateActionCommand(deployment, 'uninstall')">{{ t('deployments.actions.uninstall') }}</button>

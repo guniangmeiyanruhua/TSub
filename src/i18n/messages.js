@@ -128,7 +128,7 @@ export const messages = {
       namePlaceholder: '例如：家庭共享',
       customIdLabel: '自定义 ID (可选)', generateCustomId: '生成 ID',
       customIdPlaceholder: '如: home, game (限字母、数字、-、_)',
-      customIdHint: '订阅链接后缀，如 /token/home',
+      customIdHint: '保存后旧订阅链接失效，请更新客户端订阅地址。清空自定义 ID 后恢复使用内部 ID。',
       publicDisplay: '公开展示 (Public)',
       publicVisible: '将在公开页显示',
       descriptionPlaceholder: '简要介绍此订阅组的内容...',
@@ -357,6 +357,7 @@ export const messages = {
       record: {
         deployedDate: '部署时间 {date}', updatedDate: '更新时间 {date}', timeDetails: '部署与更新时间', deployed: '部署时间', updated: '更新时间',
         deployedFull: '部署时间 {time}', updatedFull: '更新时间 {time}', systemUnknown: '系统未知', runtimeCompact: 'Runtime {version}', systemDetails: '服务器详情',
+        runtimeUpdateAvailable: '有新版本', runtimeUpdateHint: '可更新至 Runtime {version}，请使用“更新版本”操作',
         nodeAddress: '节点地址', addressMode: '地址模式', edgeEntry: '边缘入口', system: '系统', runtime: 'Runtime', core: '核心', containerInit: '容器 / init', memory: '内存', memoryRss: 'RSS {value} MB', memoryAvailable: '可用 {value} MB', memoryLimit: 'cgroup 上限 {value} MB', memorySwap: 'Swap {used}/{total} MB（可用 {free} MB）', memorySwapDisabled: 'Swap 未配置', memoryCgroupSwap: 'cgroup Swap {used}/{limit} MB', memoryCgroupSwapUnlimited: 'cgroup Swap 已用 {used} MB（无限制）', protocols: '协议端口', chainUpstreams: '链式上游', chainCount: '{count} 个链式入站', tls: 'TLS', subscription: '订阅端口', trafficBackend: '流量统计后端', command: '服务器命令', tuicCertificatePinMissing: '自签 TUIC 缺少有效证书指纹。主控仍会下发该节点，但客户端可能提示不安全或连接失败，请执行“更新配置”后恢复。',
         heartbeatDetails: 'Agent 心跳详情', heartbeatRequiresD1: '切换到 D1 后可用', heartbeatMissing: '尚未收到心跳', agentOnline: 'Agent 在线', agentOffline: 'Agent 离线', heartbeatAt: '心跳 {time}',
         lastHeartbeat: '最后心跳', pollInterval: '连接频率', hostname: '主机名', configRevision: '配置版本', currentCommand: '当前命令', noCurrentCommand: '无'
@@ -406,10 +407,11 @@ export const messages = {
         interval: '推送周期', pushAddressMode: '主动推送 IP', minutes: '{minutes} 分钟', pushHint: '每 {minutes} 分钟主动推送节点和流量快照；端口统计不重复计算代理核心访问目标网站的流量。',
         snapshotHint: '主动推送关闭时，仅在安装成功后保存一次节点快照。'
       },
+      addressSync: { autoFetch: '自动获取', manualTitle: '手动 IP', manualHint: '每种地址可手动填写或自动获取服务器公网 IP，至少启用一种。自动获取在部署及同步节点时执行，不获取浏览器 IP。仅影响直连节点。', legacyHint: '此旧配置使用域名生成节点，暂时保留原行为；选择新的 IP 模式后启用独立地址设置。', manual_ipv4_invalid: '请输入有效 IPv4，不接受域名、URL 或端口。', manual_ipv6_invalid: '请输入有效 IPv6，不接受域名、URL 或端口。', manual_address_required: '请至少填写一个手动 IP 或勾选一种自动获取。' },
       runtime: { title: '资源与 Agent', subtitle: '配置服务器资源探测、核心更新通道和 Agent 连接频率。' },
       help: {
-        hostname: '留空时由服务器回连主控探测公网地址；填写域名或 IP 后优先使用该地址生成节点。',
-        addressMode: '控制自动探测时协议节点和服务器订阅使用 IPv4、IPv6 或双栈；填写节点公网地址后此项不生效。',
+        hostname: '用于服务端对接和服务器本地订阅访问，可填写域名或 IP；留空时自动探测。与协议节点地址独立，不改变 Agent 回连主控地址。',
+        addressMode: '控制订阅内容中直连节点的连接地址；选择手动 IP 后填写 IPv4、IPv6，与节点公网地址独立。',
         resourceTier: '决定安装前的资源预算和可启用组件；自动探测会根据服务器可用内存选择合适档位。',
         resourceTierDetails: '自动探测按 cgroup 上限选择档位。cgroup 上限：{limit}；当前 RSS：{rss}；核心预计占用：{core}；cloudflared 预计占用：{cloudflared}。',
         coreChannel: '稳定通道使用主控清单中的固定版本；最新通道跟随上游；固定通道必须填写核心版本。',
@@ -1665,7 +1667,7 @@ export const messages = {
       namePlaceholder: 'e.g. Family',
       customIdLabel: 'Custom ID (optional)', generateCustomId: 'Generate ID',
       customIdPlaceholder: 'e.g. home, game (letters, numbers, -, _)',
-      customIdHint: 'Subscription URL suffix, e.g. /token/home',
+      customIdHint: 'Saving invalidates old subscription links. Update your clients. Clearing the custom ID restores the internal ID link.',
       publicDisplay: 'Public display',
       publicVisible: 'Shown on public page',
       descriptionPlaceholder: 'Briefly describe this profile...',
@@ -1954,6 +1956,7 @@ export const messages = {
       record: {
         deployedDate: 'Deployed {date}', updatedDate: 'Updated {date}', timeDetails: 'Deployment and update times', deployed: 'Deployed', updated: 'Updated',
         deployedFull: 'Deployed {time}', updatedFull: 'Updated {time}', systemUnknown: 'System unknown', runtimeCompact: 'Runtime {version}', systemDetails: 'Server details',
+        runtimeUpdateAvailable: 'Update available', runtimeUpdateHint: 'Runtime {version} is available. Use Update Runtime to install it.',
         nodeAddress: 'Node address', addressMode: 'Address mode', edgeEntry: 'Edge entry', system: 'System', runtime: 'Runtime', core: 'Core', containerInit: 'Container / init', memory: 'Memory', memoryRss: 'RSS {value} MB', memoryAvailable: '{value} MB available', memoryLimit: 'cgroup limit {value} MB', memorySwap: 'Swap {used}/{total} MB ({free} MB free)', memorySwapDisabled: 'Swap not configured', memoryCgroupSwap: 'cgroup Swap {used}/{limit} MB', memoryCgroupSwapUnlimited: 'cgroup Swap {used} MB used (unlimited)', protocols: 'Protocol ports', chainUpstreams: 'Chain upstreams', chainCount: '{count} chained inbound(s)', tls: 'TLS', subscription: 'Subscription port', trafficBackend: 'Traffic backend', command: 'Server command', tuicCertificatePinMissing: 'The self-signed TUIC certificate pin is missing. The controller still serves this node, but clients may report an insecure configuration or fail to connect. Run Update Configuration to restore it.',
         heartbeatDetails: 'Agent heartbeat details', heartbeatRequiresD1: 'Available after switching to D1', heartbeatMissing: 'No heartbeat received', agentOnline: 'Agent online', agentOffline: 'Agent offline', heartbeatAt: 'Heartbeat {time}',
         lastHeartbeat: 'Last heartbeat', pollInterval: 'Connection interval', hostname: 'Hostname', configRevision: 'Configuration revision', currentCommand: 'Current command', noCurrentCommand: 'None'
@@ -2003,10 +2006,11 @@ export const messages = {
         interval: 'Push Interval', pushAddressMode: 'Active Push IP', minutes: '{minutes} minutes', pushHint: 'Push nodes and traffic every {minutes} minutes. Port counters do not double-count traffic from the proxy core to destination sites.',
         snapshotHint: 'When active push is disabled, one node snapshot is saved after a successful installation.'
       },
+      addressSync: { autoFetch: 'Auto-detect', manualTitle: 'Manual IP', manualHint: 'Enter an address or auto-detect each server IP family; enable at least one. Detection runs during deployment and node synchronization, not in your browser. Only direct nodes change.', legacyHint: 'This legacy configuration uses a hostname for nodes. Its behavior is preserved until you select a new IP mode.', manual_ipv4_invalid: 'Enter a valid IPv4 address without a domain, URL, or port.', manual_ipv6_invalid: 'Enter a valid IPv6 address without a domain, URL, or port.', manual_address_required: 'Enter a manual IP or enable auto-detection for at least one address family.' },
       runtime: { title: 'Resources and Agent', subtitle: 'Configure server resource detection, core update channel, and Agent connection interval.' },
       help: {
-        hostname: 'When empty, the server reports its detected public address. A hostname or IP entered here takes priority when nodes are generated.',
-        addressMode: 'Controls whether auto-detected protocol and server-subscription addresses use IPv4, IPv6, or both. It is ignored when a public node address is entered.',
+        hostname: 'Server connection and local subscription address. Enter a domain or IP, or leave empty for detection. Independent of node addresses and the Agent controller URL.',
+        addressMode: 'Select the connection addresses of direct nodes in subscriptions. Manual IP reveals IPv4 and IPv6 inputs, independent of the server connection address.',
         resourceTier: 'Sets the installation resource budget and available components. Auto detection selects a tier from the server\'s available memory.',
         resourceTierDetails: 'Auto detection uses the cgroup limit. cgroup limit: {limit}; current RSS: {rss}; estimated core RSS: {core}; estimated cloudflared RSS: {cloudflared}.',
         coreChannel: 'Stable uses the pinned controller manifest, Latest follows upstream releases, and Pinned requires an explicit core version.',
